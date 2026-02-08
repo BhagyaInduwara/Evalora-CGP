@@ -1,0 +1,313 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER MANAGEMENT
+// ============================================
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String
+  name      String
+  role      String   @default("STUDENT") // STUDENT, TEACHER, PARENT, ADMIN
+  verified  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  profile         Profile?
+  studentTeachers StudentTeacher[] @relation("StudentRelation")
+  teacherStudents StudentTeacher[] @relation("TeacherRelation")
+  studentParents  StudentParent[]  @relation("StudentParentRelation")
+  parentChildren  StudentParent[]  @relation("ParentRelation")
+
+  // Content created
+  notesUploaded   Note[]
+  papersUploaded  Paper[]
+  quizzesUploaded Quiz[]
+
+  // Student attempts
+  quizAttempts  QuizAttempt[]
+  paperAttempts PaperAttempt[]
+  achievements  Achievement[]
+}
+
+model Profile {
+  id       String  @id @default(uuid())
+  userId   String  @unique
+  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  grade    Int?
+  subjects String // JSON array of subject IDs
+  avatar   String?
+  bio      String?
+  metaData String // Additional JSON data (scores, achievements etc)
+}
+
+// ============================================
+// ACADEMIC STRUCTURE
+// ============================================
+
+model Subject {
+  id          String   @id @default(uuid())
+  name        String // e.g., "Mathematics", "Physics"
+  grade       Int // 10, 11, 12, etc.
+  description String?
+  createdAt   DateTime @default(now())
+
+  // Relations
+  topics          Topic[]
+  papers          Paper[]
+  quizzes         Quiz[]
+  studentTeachers StudentTeacher[]
+
+  @@unique([name, grade])
+}
+
+model Topic {
+  id          String   @id @default(uuid())
+  subjectId   String
+  subject     Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  // Relations
+  notes   Note[]
+  quizzes Quiz[]
+}
+
+// ============================================
+// CONTENT (NOTES, PAPERS, QUIZZES)
+// ============================================
+
+model Note {
+  id         String   @id @default(uuid())
+  topicId    String
+  topic      Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  title      String
+  content    String // Rich text or markdown
+  fileUrl    String? // Optional PDF/file attachment
+  uploadedBy String
+  uploader   User     @relation(fields: [uploadedBy], references: [id])
+  isPublic   Boolean  @default(true) // false = only for teacher's students
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model Paper {
+  id           String   @id @default(uuid())
+  subjectId    String
+  subject      Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  term         String // "Term 1", "Term 2", "Term 3"
+  grade        Int
+  title        String
+  structure    String // JSON: {mcq: 10, structured: 5, essay: 2, maps: 1}
+  totalMarks   Int
+  duration     Int? // Minutes
+  uploadedBy   String
+  uploader     User     @relation(fields: [uploadedBy], references: [id])
+  isModelPaper Boolean  @default(false) // For Grade 11 model papers
+  isPublic     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  questions PaperQuestion[]
+  attempts  PaperAttempt[]
+}
+
+model PaperQuestion {
+  id             String  @id @default(uuid())
+  paperId        String
+  paper          Paper   @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  questionNumber Int
+  section        String? // "Section A", "Section B", etc.
+  questionText   String
+  questionType   String // MCQ, STRUCTURED, ESSAY, MAPS
+  points         Int
+  correctAnswer  String? // For MCQ only
+  modelAnswer    String? // For grading reference
+  markingScheme  String? // JSON with marking criteria
+  imageUrl       String? // For questions with images
+  order          Int     @default(0)
+
+  // Relations
+  answers PaperAnswer[]
+
+  @@unique([paperId, questionNumber])
+}
+
+model Quiz {
+  id         String   @id @default(uuid())
+  subjectId  String
+  subject    Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topicId    String?
+  topic      Topic?   @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  title      String
+  quizType   String // RANDOM, TOPIC
+  totalMarks Int
+  duration   Int? // Minutes
+  uploadedBy String
+  uploader   User     @relation(fields: [uploadedBy], references: [id])
+  isPublic   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Relations
+  questions QuizQuestion[]
+  attempts  QuizAttempt[]
+}
+
+model QuizQuestion {
+  id             String  @id @default(uuid())
+  quizId         String
+  quiz           Quiz    @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  questionNumber Int
+  questionText   String
+  questionType   String // MCQ, STRUCTURED, ESSAY
+  points         Int
+  correctAnswer  String? // For MCQ only
+  modelAnswer    String? // For grading reference
+  options        String? // JSON array for MCQ options
+  imageUrl       String?
+  order          Int     @default(0)
+
+  // Relations
+  answers QuizAnswer[]
+
+  @@unique([quizId, questionNumber])
+}
+
+// ============================================
+// ATTEMPTS & ANSWERS
+// ============================================
+
+model PaperAttempt {
+  id          String    @id @default(uuid())
+  paperId     String
+  paper       Paper     @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  studentId   String
+  student     User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  score       Float?
+  totalMarks  Int
+  percentage  Float?
+  feedback    String?
+  status      String    @default("IN_PROGRESS") // IN_PROGRESS, SUBMITTED, GRADED
+  startedAt   DateTime  @default(now())
+  submittedAt DateTime?
+  gradedAt    DateTime?
+
+  // Relations
+  answers PaperAnswer[]
+}
+
+model PaperAnswer {
+  id             String        @id @default(uuid())
+  attemptId      String
+  attempt        PaperAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  questionId     String
+  question       PaperQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  studentAnswer  String
+  aiScore        Float? // 0-100 percentage
+  aiFeedback     String?
+  manualScore    Float? // Teacher override
+  manualFeedback String?
+  finalScore     Float? // Final score used
+  flagged        Boolean       @default(false)
+  flagReason     String?
+  reviewedBy     String?
+  reviewedAt     DateTime?
+  createdAt      DateTime      @default(now())
+
+  @@unique([attemptId, questionId])
+}
+
+model QuizAttempt {
+  id          String    @id @default(uuid())
+  quizId      String
+  quiz        Quiz      @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  studentId   String
+  student     User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  score       Float?
+  totalMarks  Int
+  percentage  Float?
+  feedback    String?
+  status      String    @default("IN_PROGRESS") // IN_PROGRESS, SUBMITTED, GRADED
+  startedAt   DateTime  @default(now())
+  submittedAt DateTime?
+  gradedAt    DateTime?
+
+  // Relations
+  answers QuizAnswer[]
+}
+
+model QuizAnswer {
+  id             String       @id @default(uuid())
+  attemptId      String
+  attempt        QuizAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  questionId     String
+  question       QuizQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  studentAnswer  String
+  aiScore        Float?
+  aiFeedback     String?
+  manualScore    Float?
+  manualFeedback String?
+  finalScore     Float?
+  isCorrect      Boolean? // For MCQ
+  createdAt      DateTime     @default(now())
+
+  @@unique([attemptId, questionId])
+}
+
+// ============================================
+// RELATIONSHIPS
+// ============================================
+
+model StudentTeacher {
+  id        String   @id @default(uuid())
+  studentId String
+  student   User     @relation("StudentRelation", fields: [studentId], references: [id], onDelete: Cascade)
+  teacherId String
+  teacher   User     @relation("TeacherRelation", fields: [teacherId], references: [id], onDelete: Cascade)
+  subjectId String
+  subject   Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  status    String   @default("ACTIVE") // ACTIVE, INACTIVE
+  createdAt DateTime @default(now())
+
+  @@unique([studentId, teacherId, subjectId])
+}
+
+model StudentParent {
+  id        String   @id @default(uuid())
+  studentId String
+  student   User     @relation("StudentParentRelation", fields: [studentId], references: [id], onDelete: Cascade)
+  parentId  String
+  parent    User     @relation("ParentRelation", fields: [parentId], references: [id], onDelete: Cascade)
+  status    String   @default("ACTIVE") // ACTIVE, INACTIVE
+  createdAt DateTime @default(now())
+
+  @@unique([studentId, parentId])
+}
+
+// ============================================
+// ACHIEVEMENTS & GAMIFICATION
+// ============================================
+
+model Achievement {
+  id          String   @id @default(uuid())
+  studentId   String
+  student     User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  title       String
+  description String
+  icon        String?
+  category    String // QUIZ_MASTER, PERFECT_SCORE, STREAK, etc.
+  earnedAt    DateTime @default(now())
+}
